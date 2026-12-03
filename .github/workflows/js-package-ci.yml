@@ -1,0 +1,66 @@
+name: JS Package CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: js-package-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TURBO_CACHE: local:rw
+  TURBO_TELEMETRY_MESSAGE_DISABLED: "1"
+  NODE_VERSION: "22.23.5"
+
+jobs:
+  js_packages:
+    name: JS packages (Ubuntu, Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: garnet-org/action@24833a47c19aad605bb10bcd9b8cad8f318ca187 # v2.6.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install workspace dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install Turbo CLI
+        run: npm install --global turbo@2.11.14-canary.7
+
+      # Select the Node version on PATH, rather than the managed version.
+      - name: Run package tasks without managed tools
+        env:
+          TURBO_API: ""
+        run: |
+          git update-index --skip-worktree turbo.lock
+          rm turbo.lock
+          turbo run check-types test build package-checks --filter="./packages/*" --filter="!@turbo/repository" --color --env-mode=strict
+
+      - name: Let sensor settle
+        if: always()
+        run: sleep 30
